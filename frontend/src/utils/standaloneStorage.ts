@@ -12,6 +12,7 @@
  * default design on first run so existing users keep their canvas.
  */
 import type { Node, Edge } from '@xyflow/react'
+import type { RadialViewWire } from '@/utils/radialView'
 import type {
   Cable,
   CustomStyleDef,
@@ -51,6 +52,8 @@ export interface StandaloneCanvas {
   edges: Edge<EdgeData>[]
   theme_id?: ThemeId
   custom_style?: CustomStyleDef | null
+  /** Radial view settings (`utils/radialView`); absent while the design never used it. */
+  radial?: RadialViewWire
   /**
    * The Device Inventory for this canvas. Standalone has no backend, so the
    * rows live with the canvas the way `StandaloneRackCanvas.inventory` does —
@@ -241,6 +244,8 @@ export function createDesign(name: string, icon?: string | null, design_type: De
 
 const GROUP_TYPE = 'groupRect'
 const TEXT_TYPE = 'text'
+/** Describes the canvas; counted as neither a node, a zone nor a text. */
+const LEGEND_TYPE = 'legend'
 
 /** Node/group/text counts for a design's saved canvas (0s when never saved). */
 export function designCounts(designId: string): Pick<Design, 'node_count' | 'group_count' | 'text_count'> {
@@ -250,6 +255,7 @@ export function designCounts(designId: string): Pick<Design, 'node_count' | 'gro
   let text = 0
   let node = 0
   for (const n of nodes) {
+    if (n.data?.type === LEGEND_TYPE) continue
     if (n.data?.type === GROUP_TYPE) group++
     else if (n.data?.type === TEXT_TYPE) text++
     else node++

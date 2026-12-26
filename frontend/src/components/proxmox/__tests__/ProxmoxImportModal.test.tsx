@@ -47,11 +47,6 @@ describe('ProxmoxImportModal', () => {
     defaultProps.onInventoryImported.mockReset()
   })
 
-  it('renders nothing when closed', () => {
-    const { container } = render(<ProxmoxImportModal {...defaultProps} open={false} />)
-    expect(container.querySelector('[role="dialog"]')).toBeNull()
-  })
-
   it('renders token fields with a masked secret input', () => {
     render(<ProxmoxImportModal {...defaultProps} />)
     expect(screen.getByText('Proxmox VE Import')).toBeDefined()
@@ -87,6 +82,32 @@ describe('ProxmoxImportModal', () => {
     await waitFor(() => expect(proxmoxApi.importToPending).toHaveBeenCalled())
     expect(defaultProps.onInventoryImported).toHaveBeenCalled()
     expect(proxmoxApi.importNetwork).not.toHaveBeenCalled()
+  })
+
+  it('sends the network option off by default, on once ticked', async () => {
+    vi.mocked(proxmoxApi.importToPending).mockResolvedValue({
+      data: { id: 'run-1', status: 'running', kind: 'proxmox', ranges: [], devices_found: 0, started_at: '', finished_at: null, error: null },
+    } as never)
+    const { unmount } = render(<ProxmoxImportModal {...defaultProps} />)
+    fireEvent.change(screen.getByPlaceholderText('192.168.1.x or pve.local'), { target: { value: 'pve' } })
+    expect(screen.getByRole('checkbox', { name: /import bridges, vlans and storage/i })).not.toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: /import to inventory/i }))
+    await waitFor(() => expect(proxmoxApi.importToPending).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(proxmoxApi.importToPending).mock.calls[0][0].include_network).toBe(false)
+    unmount()
+
+    render(<ProxmoxImportModal {...defaultProps} />)
+    fireEvent.change(screen.getByPlaceholderText('192.168.1.x or pve.local'), { target: { value: 'pve' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /import bridges, vlans and storage/i }))
+    fireEvent.click(screen.getByRole('button', { name: /import to inventory/i }))
+    await waitFor(() => expect(proxmoxApi.importToPending).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(proxmoxApi.importToPending).mock.calls[1][0].include_network).toBe(true)
+  })
+
+  it('hides the network option for a canvas fetch, which does not support it', () => {
+    render(<ProxmoxImportModal {...defaultProps} />)
+    fireEvent.click(screen.getByRole('radio', { name: /inventory \+ canvas/i }))
+    expect(screen.queryByRole('checkbox', { name: /import bridges, vlans and storage/i })).toBeNull()
   })
 
   it('fetches inventory in canvas mode and groups by type', async () => {

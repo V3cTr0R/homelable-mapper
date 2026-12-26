@@ -71,11 +71,35 @@ describe('applyAutoEdges', () => {
     expect(res.edges[0].data).toEqual({ type: 'iot' })
   })
 
+  it('carries the port label and speed of an imported uplink', () => {
+    const res = applyAutoEdges([node('a'), node('b')], [], [
+      { id: 'e1', source: 'a', target: 'b', type: 'fibre', label: 'port 10 → 25', speed: '10 Gbps', lqi: null },
+    ])
+    expect(res.edges[0]).toMatchObject({ type: 'fibre', sourceHandle: 'bottom', targetHandle: 'top' })
+    expect(res.edges[0].data).toEqual({ type: 'fibre', label: 'port 10 → 25', speed: '10 Gbps' })
+  })
+
+  it('omits label and speed the server sent as null', () => {
+    const res = applyAutoEdges([node('a'), node('b')], [], [
+      { id: 'e1', source: 'a', target: 'b', type: 'wifi', label: null, speed: null },
+    ])
+    expect(res.edges[0].data).toEqual({ type: 'wifi' })
+  })
+
   it('appends to existing edges rather than replacing them', () => {
     const existing = [{ id: 'x', source: 'a', target: 'b' }] as Edge<EdgeData>[]
     const res = applyAutoEdges([node('a'), node('b')], existing, [
       { id: 'e1', source: 'a', target: 'b', type: 'iot' },
     ])
     expect(res.edges.map((e) => e.id)).toEqual(['x', 'e1'])
+  })
+
+  it('carries the VLAN tag of an imported bridge link (and omits a null one)', () => {
+    const res = applyAutoEdges([node('a'), node('b')], [], [
+      { id: 'e1', source: 'a', target: 'b', type: 'vlan', label: 'net0 · VLAN 150', vlan_id: 150 },
+      { id: 'e2', source: 'a', target: 'b', type: 'virtual', label: 'net0', vlan_id: null },
+    ])
+    expect(res.edges[0].data).toEqual({ type: 'vlan', label: 'net0 · VLAN 150', vlan_id: 150 })
+    expect(res.edges[1].data).toEqual({ type: 'virtual', label: 'net0' })
   })
 })

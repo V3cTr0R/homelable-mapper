@@ -50,6 +50,15 @@ describe('GitSyncSettings', () => {
     expect(screen.getByText(/No repository configured/)).toBeInTheDocument()
   })
 
+  it('says when the server masks URL passwords', () => {
+    const { unmount } = setup(STATUS)
+    expect(screen.getByText(/Inventory\/ and \.homelable\//)).toBeInTheDocument()
+    expect(screen.queryByText(/Passwords inside URLs are masked/)).toBeNull()
+    unmount()
+    setup({ ...STATUS, mask_passwords: true })
+    expect(screen.getByText(/Passwords inside URLs are masked/)).toBeInTheDocument()
+  })
+
   it('shows where the sync pushes', () => {
     setup(STATUS)
     expect(screen.getByText('https://git.example.com/lab.git')).toBeInTheDocument()
@@ -95,5 +104,19 @@ describe('GitSyncSettings', () => {
   it('disables the button while the server reports a sync running', () => {
     setup({ ...STATUS, running: true })
     expect(screen.getByRole('button', { name: 'Syncing…' })).toBeDisabled()
+  })
+})
+
+describe('GitSyncSettings — restore', () => {
+  it('opens the restore, and not while a sync runs', async () => {
+    const { useGitRestoreStore } = await import('@/stores/gitRestoreStore')
+    const open = vi.fn(async () => {})
+    useGitRestoreStore.setState({ open })
+    const { unmount } = setup(STATUS)
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from git…' }))
+    expect(open).toHaveBeenCalledTimes(1)
+    unmount()
+    setup({ ...STATUS, running: true })
+    expect(screen.getByRole('button', { name: 'Restore from git…' })).toBeDisabled()
   })
 })

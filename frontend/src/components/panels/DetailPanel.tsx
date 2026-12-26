@@ -12,6 +12,9 @@ import { formatTimestamp } from '@/utils/timeFormat'
 import { ServiceModal } from '@/components/modals/ServiceModal'
 import { serviceToForm, type ServiceFormData, type ServiceSubmitData } from '@/utils/serviceForm'
 import { ServiceIcon } from '@/components/ui/ServiceIcon'
+import { NodeMetrics } from './NodeMetrics'
+import { ResizablePanel } from './ResizablePanel'
+import { NodeLatency } from './NodeLatency'
 import type { Node } from '@xyflow/react'
 
 interface DetailPanelProps {
@@ -57,7 +60,8 @@ export function DetailPanel({ onEdit, onOpenInventory, onOpenDocumentation }: De
   }
 
   const node = nodes.find((n) => n.id === selectedNodeId)
-  if (!node || node.data.type === 'groupRect') return null
+  // A zone and a legend are edited in their own modal; neither has device details.
+  if (!node || node.data.type === 'groupRect' || node.data.type === 'legend') return null
   const parentLabel = node.parentId
     ? (nodes.find((n) => n.id === node.parentId)?.data.label || 'parent')
     : undefined
@@ -174,7 +178,7 @@ export function DetailPanel({ onEdit, onOpenInventory, onOpenDocumentation }: De
   }
 
   return (
-    <aside className="w-72 shrink-0 flex flex-col border-l border-border bg-popover overflow-y-auto">
+    <ResizablePanel>
       <div className="flex items-center justify-between px-4 py-3 border-b border-border">
         <span className="font-semibold text-sm text-foreground truncate">{data.label}</span>
         <button aria-label="Close panel" onClick={() => setSelectedNode(null)} className="text-muted-foreground hover:text-foreground transition-colors cursor-pointer">
@@ -185,10 +189,13 @@ export function DetailPanel({ onEdit, onOpenInventory, onOpenDocumentation }: De
       <div className="flex items-center gap-2 px-4 py-3 border-b border-border">
         <div className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: statusColor }} />
         <span className="text-sm capitalize" style={{ color: statusColor }}>{data.status}</span>
-        {data.response_time_ms !== undefined && (
+        {data.response_time_ms != null && (
           <span className="ml-auto font-mono text-xs text-muted-foreground">{data.response_time_ms}ms</span>
         )}
       </div>
+
+      <NodeMetrics nodeId={node.id} />
+      <NodeLatency nodeId={node.id} />
 
       <div className="flex flex-col gap-3 px-4 py-3 text-sm">
         <DetailRow label="Type" value={NODE_TYPE_LABELS[data.type]} />
@@ -351,7 +358,7 @@ export function DetailPanel({ onEdit, onOpenInventory, onOpenDocumentation }: De
           <Trash2 size={14} />
         </Button>
       </div>
-    </aside>
+    </ResizablePanel>
   )
 }
 
@@ -459,7 +466,7 @@ function MultiSelectPanel({ nodeIds, nodes, groupName, setGroupName, creatingGro
   }
 
   return (
-    <aside className="w-72 shrink-0 flex flex-col border-l border-border bg-popover overflow-y-auto">
+    <ResizablePanel>
       <div className="flex items-center justify-between px-4 py-3 border-b border-border">
         <div className="flex items-center gap-2">
           <Layers size={14} className="text-primary" />
@@ -512,7 +519,7 @@ function MultiSelectPanel({ nodeIds, nodes, groupName, setGroupName, creatingGro
           </Button>
         )}
       </div>
-    </aside>
+    </ResizablePanel>
   )
 }
 
@@ -558,7 +565,7 @@ function GroupDetailPanel({ node, nodes, onUngroup, onRemoveChild, onChangeDescr
   }
 
   return (
-    <aside className="w-72 shrink-0 flex flex-col border-l border-border bg-popover overflow-y-auto">
+    <ResizablePanel>
       <div className="flex items-center justify-between px-4 py-3 border-b border-border">
         <div className="flex items-center gap-2 min-w-0">
           <Layers size={14} className="text-primary shrink-0" />
@@ -639,7 +646,7 @@ function GroupDetailPanel({ node, nodes, onUngroup, onRemoveChild, onChangeDescr
           <Ungroup size={13} /> Ungroup
         </Button>
       </div>
-    </aside>
+    </ResizablePanel>
   )
 }
 

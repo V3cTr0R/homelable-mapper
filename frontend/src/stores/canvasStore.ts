@@ -12,11 +12,12 @@ import {
 } from '@xyflow/react'
 import type { NodeData, EdgeData, NodeType, EdgeType, NodeTypeStyle, EdgeTypeStyle, CustomStyleDef, ServiceStatus, FloorMapConfig } from '@/types'
 import { generateUUID } from '@/utils/uuid'
+import { applyLinkReview, reviewCount, type LinkReview } from '@/utils/linkReview'
 import { normalizeHandle, removedHandleIds, handleCountField, sideDefault, handleId, prunePortLabels, SIDES } from '@/utils/handleUtils'
 import { applyOpacity } from '@/utils/colorUtils'
 import { readHideIp, writeHideIp } from '@/utils/ipDisplay'
+import { DEFAULT_RADIAL_VIEW, sameRadialView, type RadialViewSettings } from '@/utils/radialView'
 import { isValidCidr, isZoneSubnetCandidate } from '@/utils/subnet'
-import { CONTAINER_MODE_TYPES } from '@/utils/virtualEdgeParent'
 import {
   changedFactFields,
   factsBaselineOf,
@@ -283,6 +284,17 @@ interface CanvasState {
   floorMapEditNonce: number
   requestFloorMapEdit: () => void
 
+  /**
+   * This design's radial view (`utils/radialView`). Saved with the canvas like
+   * the floor plan, so a design keeps its view across a switch and a reload.
+   * The radial view never moves a node: leaving it finds the hand layout intact.
+   */
+  radialView: RadialViewSettings
+  /** A user change: marks the canvas unsaved, unless nothing actually changed. */
+  setRadialView: (patch: Partial<RadialViewSettings>) => void
+  /** Replace with a design's stored settings on load; not an edit. */
+  loadRadialView: (view: RadialViewSettings) => void
+
   // History
   past: HistoryEntry[]
   future: HistoryEntry[]
@@ -315,9 +327,18 @@ interface CanvasState {
   updateEdge: (id: string, data: Partial<EdgeData>) => void
   reconnectEdge: (id: string, connection: Connection) => void
   deleteEdge: (id: string) => void
+  /** Apply the ticked part of a link review. Undoable; the user still saves. */
+  applyLinkReview: (selection: LinkReview) => void
   setProxmoxContainerMode: (proxmoxId: string, enabled: boolean) => void
   setNodeZIndex: (id: string, zIndex: number) => void
   setNodeSize: (id: string, size: { width?: number; height?: number }) => void
+  /**
+   * Raise a node's stored height so its content fits, never lower it (#630).
+   * Layout-driven, not a user edit: it does not mark the canvas unsaved, so a
+   * canvas that grows a card on load is not flagged dirty. An edit that caused
+   * the growth already dirtied it, and the next save persists the new height.
+   */
+  growNodeHeight: (id: string, height: number) => void
   /** Manual X/Y entry. Coordinates are React Flow's `position`: relative to the
    *  parent for a nested node, absolute otherwise. */
   setNodePosition: (id: string, position: { x?: number; y?: number }) => void
@@ -325,6 +346,9 @@ interface CanvasState {
   setEditingGroupRectId: (id: string | null) => void
   editingTextId: string | null
   setEditingTextId: (id: string | null) => void
+  /** The legend node whose modal is open, if any. */
+  editingLegendId: string | null
+  setEditingLegendId: (id: string | null) => void
   toggleNodeCollapsed: (id: string) => void
   createGroup: (nodeIds: string[], name: string) => void
   ungroup: (groupId: string) => void
@@ -398,12 +422,14 @@ export const useCanvasStore = create<CanvasState>((rawSet, get) => {
   selectedNodeIds: [],
   editingGroupRectId: null,
   editingTextId: null,
+  editingLegendId: null,
   hideIp: readHideIp(),
   scanEventTs: 0,
   factsBaseline: {},
   serviceStatuses: {},
   floorMap: null,
   floorMapEditNonce: 0,
+  radialView: { ...DEFAULT_RADIAL_VIEW },
   fitViewPending: false,
   savedViewport: null,
 
@@ -513,7 +539,11 @@ export const useCanvasStore = create<CanvasState>((rawSet, get) => {
           selected: true,
           parentId: newParentId,
           extent: newParentId ? ('parent' as const) : undefined,
-          data: { ...n.data, parent_id: newParentId },
+          // A paste is a new device, not a second view of the copied one: kept,
+          // the inventory link made every copy share one row, so the last
+          // rename overwrote them all on save (#622). One with an ip or mac
+          // still re-joins its row server-side, by identity.
+          data: { ...n.data, parent_id: newParentId, device_id: undefined },
         }
       })
 
@@ -655,15 +685,9 @@ export const useCanvasStore = create<CanvasState>((rawSet, get) => {
         if (updated.data.port_labels) {
           updated.data = { ...updated.data, port_labels: prunePortLabels(updated.data) }
         }
-        // When properties change, clear stored height so the node auto-sizes to fit new content.
-        // A container-mode host (vm/lxc/docker_host) keeps a manually-set height: resetting it
-        // snaps the container back to auto-fit size and scrambles its nested children (#278).
-        // proxmox is always excluded (legacy behavior); the other container types are excluded
-        // only while actually in container mode.
-        const isContainerHost = CONTAINER_MODE_TYPES.has(n.data.type) && !!n.data.container_mode
-        if ('properties' in data && n.data.type !== 'proxmox' && n.data.type !== 'groupRect' && n.data.type !== 'group' && !isContainerHost) {
-          updated.height = undefined
-        }
+        // A stored height is kept on every edit (#630): it acts as a minimum,
+        // and BaseNode grows it through growNodeHeight when new content no
+        // longer fits. Clearing it here used to throw away a manual resize.
         if ('parent_id' in data) {
           const newParentId = data.parent_id ?? undefined
           if (!newParentId && n.parentId) {
@@ -803,6 +827,17 @@ export const useCanvasStore = create<CanvasState>((rawSet, get) => {
       hasUnsavedChanges: true,
     })),
 
+  applyLinkReview: (selection) =>
+    set((state) => {
+      if (reviewCount(selection) === 0) return state
+      return {
+        ...applyLinkReview(state.nodes, state.edges, selection),
+        past: [...state.past.slice(-49), { nodes: state.nodes, edges: state.edges }],
+        future: [],
+        hasUnsavedChanges: true,
+      }
+    }),
+
   setProxmoxContainerMode: (proxmoxId, enabled) =>
     set((state) => {
       const parentNode = state.nodes.find((n) => n.id === proxmoxId)
@@ -878,6 +913,14 @@ export const useCanvasStore = create<CanvasState>((rawSet, get) => {
       hasUnsavedChanges: true,
     })),
 
+  growNodeHeight: (id, height) =>
+    set((state) => {
+      const target = Math.ceil(height)
+      const node = state.nodes.find((n) => n.id === id)
+      if (!node || node.height == null || target <= node.height) return state
+      return { nodes: state.nodes.map((n) => n.id === id ? { ...n, height: target } : n) }
+    }),
+
   // Manual X/Y entry — places a node exactly, bypassing the drag snap grid.
   // No clamp: negative coordinates are valid on an infinite canvas.
   setNodePosition: (id, position) =>
@@ -898,6 +941,7 @@ export const useCanvasStore = create<CanvasState>((rawSet, get) => {
   setEditingGroupRectId: (id) => set({ editingGroupRectId: id }),
 
   setEditingTextId: (id) => set({ editingTextId: id }),
+  setEditingLegendId: (id) => set({ editingLegendId: id }),
 
   toggleNodeCollapsed: (id) =>
     set((state) => ({
@@ -1264,6 +1308,14 @@ export const useCanvasStore = create<CanvasState>((rawSet, get) => {
     })),
 
   requestFloorMapEdit: () => set((s) => ({ floorMapEditNonce: s.floorMapEditNonce + 1 })),
+
+  setRadialView: (patch) =>
+    set((state) => {
+      const next = { ...state.radialView, ...patch }
+      return sameRadialView(next, state.radialView) ? {} : { radialView: next, hasUnsavedChanges: true }
+    }),
+
+  loadRadialView: (view) => set({ radialView: { ...view } }),
 
   loadCanvas: (nodes, edges) => {
     // NOTE: clipboard is intentionally preserved here so nodes copied in one

@@ -2,7 +2,7 @@ import type { Node, Edge } from '@xyflow/react'
 import type { NodeData, EdgeData, Waypoint } from '@/types'
 import { normalizeHandle, clampHandles, handleId, handleCountField, normalizePortLabels, prunePortLabels, type Side } from '@/utils/handleUtils'
 import { normalizeMarker } from '@/utils/edgeMarkers'
-import { changedFactFields, type FactsBaseline } from '@/utils/deviceFacts'
+import { changedFactFields, clearedFactFields, type FactsBaseline } from '@/utils/deviceFacts'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -42,6 +42,7 @@ export interface ApiNode extends Record<string, unknown> {
   right_handles?: number
   show_port_numbers?: boolean
   port_labels?: Record<string, string> | null
+  legend?: Record<string, unknown> | null
 }
 
 export interface ApiEdge {
@@ -53,6 +54,7 @@ export interface ApiEdge {
   vlan_id?: number | null
   speed?: string | null
   lqi?: number | null
+  discovery_source?: string | null
   custom_color?: string | null
   path_style?: string | null
   line_style?: string | null
@@ -131,6 +133,9 @@ export function serializeNode(
     // The row is shared, so without this the backend cannot tell an edit from a
     // stale copy and a moved node would revert someone else's change.
     changed_facts: changedFactFields(n.data, factsBaseline),
+    // Which of them it emptied. A blank never overwrites the row on its own —
+    // the node may simply not carry that fact — so a clear is said explicitly.
+    cleared_facts: clearedFactFields(n.data, factsBaseline),
     hostname: n.data.hostname ?? null,
     ip: n.data.ip ?? null,
     mac: n.data.mac ?? null,
@@ -169,6 +174,8 @@ export function serializeNode(
     right_handles: clampHandles('right', n.data.right_handles ?? 0),
     show_port_numbers: n.data.show_port_numbers ?? false,
     port_labels: prunePortLabels(n.data) ?? null,
+    // Legend furniture only; the backend drops it on every other type.
+    legend: n.data.type === 'legend' ? (n.data.legend ?? {}) : null,
     pos_x: n.position.x,
     pos_y: n.position.y,
   }
@@ -186,6 +193,8 @@ export function serializeEdge(e: Edge<EdgeData>): Record<string, unknown> {
     // Must be re-sent: `save_canvas` setattrs every field of the payload, so
     // omitting it here would overwrite a measured LQI with NULL on every save.
     lqi: e.data?.lqi ?? null,
+    // Same: dropping it would turn a discovered edge into a hand-drawn one.
+    discovery_source: e.data?.discovery_source ?? null,
     custom_color: e.data?.custom_color ?? null,
     path_style: e.data?.path_style ?? null,
     line_style: e.data?.line_style ?? null,

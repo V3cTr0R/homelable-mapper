@@ -1,4 +1,5 @@
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
@@ -7,8 +8,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user
 from app.db.database import get_db
 from app.db.models import CanvasState, Design, Edge, Node, Rack, RackCable, RackDevice
-from app.schemas.designs import DesignCopy, DesignCreate, DesignOrder, DesignResponse, DesignUpdate
+from app.schemas.designs import (
+    DesignCopy,
+    DesignCreate,
+    DesignOrder,
+    DesignResponse,
+    DesignUpdate,
+    DiscoveredLink,
+    DiscoveredLinksResponse,
+)
 from app.services.design_order import LIST_ORDER, next_design_position
+from app.services.discovered_links import REVIEWED_SOURCES, links_for_design
 from app.services.doc_links import unlink_documents
 
 router = APIRouter()
@@ -17,6 +27,8 @@ router = APIRouter()
 # sync with the frontend (Sidebar counts, canvasSerializer types).
 _GROUP_TYPE = "groupRect"
 _TEXT_TYPE = "text"
+# A legend describes the canvas; it is neither a node, a zone nor a caption.
+_LEGEND_TYPE = "legend"
 
 
 @router.get("", response_model=list[DesignResponse])
@@ -34,6 +46,8 @@ async def list_designs(
         if design_id is None:
             continue
         bucket = counts.setdefault(design_id, {"node": 0, "group": 0, "text": 0})
+        if node_type == _LEGEND_TYPE:
+            continue
         if node_type == _GROUP_TYPE:
             bucket["group"] += count
         elif node_type == _TEXT_TYPE:
@@ -71,6 +85,28 @@ async def create_design(
     await db.commit()
     await db.refresh(design)
     return DesignResponse.model_validate(design)
+
+
+def _remap_radial(viewport: dict[str, Any], id_map: dict[str, str]) -> dict[str, Any]:
+    """The copy's viewport, its radial view pointed at the copied nodes.
+
+    A copy gives every node a fresh id, and the radial view names nodes: its
+    centre (`root_id`), the branches dragged by hand (`lengths`) and the islands
+    moved by hand (`offsets`, by centre). Left on the source's ids they would
+    name nodes the copy does not have, and the copy would silently lose them.
+    Anything that matches no copied node is dropped.
+    """
+    radial = viewport.get("radial") if isinstance(viewport, dict) else None
+    if not isinstance(radial, dict):
+        return viewport
+    out = dict(radial)
+    if out.get("root_id") is not None:
+        out["root_id"] = id_map.get(out["root_id"])
+    for key in ("lengths", "offsets"):
+        placed = out.get(key)
+        if isinstance(placed, dict):
+            out[key] = {id_map[k]: v for k, v in placed.items() if k in id_map}
+    return {**viewport, "radial": out}
 
 
 @router.post("/{source_id}/copy", response_model=DesignResponse, status_code=201)
@@ -180,12 +216,13 @@ async def copy_design(
             )
         )
 
-    # Copy canvas state (viewport, custom style, and the floor plan carried in viewport).
+    # Copy canvas state (viewport, custom style, and the floor plan and radial
+    # view carried in viewport).
     src_state = await db.get(CanvasState, source_id)
     db.add(
         CanvasState(
             design_id=new_design.id,
-            viewport=src_state.viewport if src_state else {},
+            viewport=_remap_radial(src_state.viewport, id_map) if src_state else {},
             custom_style=src_state.custom_style if src_state else None,
         )
     )
@@ -211,6 +248,23 @@ async def reorder_designs(
     for position, design_id in enumerate(body.ids):
         designs[design_id].position = position
     await db.commit()
+
+
+@router.get("/{design_id}/discovered-links", response_model=DiscoveredLinksResponse)
+async def get_discovered_links(
+    design_id: str,
+    db: AsyncSession = Depends(get_db),
+    _: str = Depends(get_current_user),
+) -> DiscoveredLinksResponse:
+    """The SNMP links joining two nodes of this design, for the link review. Read-only."""
+    if await db.get(Design, design_id) is None:
+        raise HTTPException(status_code=404, detail="Design not found")
+    found = await links_for_design(db, design_id)
+    return DiscoveredLinksResponse(
+        links=[DiscoveredLink(**vars(link)) for link in found.links],
+        tracked_nodes=found.tracked_nodes,
+        sources=list(REVIEWED_SOURCES),
+    )
 
 
 @router.put("/{design_id}", response_model=DesignResponse)

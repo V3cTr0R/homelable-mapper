@@ -16,6 +16,7 @@ import { THEMES } from '@/utils/themes'
 import { MARKER_GEOMETRY, normalizeMarker, type NonNoneMarkerShape } from '@/utils/edgeMarkers'
 import { clampWidthMult, dashArrayFor } from '@/utils/edgeLineStyle'
 import { animDuration, resolveAnimColor } from '@/utils/edgeAnimation'
+import { EdgeLatency } from './EdgeLatency'
 import { buildWaypointPath, getAddWaypointHandlePosition, getWaypointLabelPosition, snap45, snap45both } from './waypointUtils'
 
 const VLAN_COLORS = ['#00d4ff', '#a855f7', '#39d353', '#ff6e00', '#e3b341', '#f85149']
@@ -507,6 +508,7 @@ export function HomelableEdge({ id, source, target, sourceHandleId, targetHandle
       </g>
 
       <EdgeLabelRenderer>
+        <EdgeLatency nodeId={target} x={targetX} y={targetY} position={targetPosition} opacity={rfStyle?.opacity} />
         {showLqi && (
           <div
             className="absolute pointer-events-none font-mono text-[10px] px-1.5 py-0.5 rounded"
