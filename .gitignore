@@ -56,3 +56,8 @@ scripts/zwave-mock-gateway.py
 
 # Docs (local only)
 docs/database-model.md
+
+# Alertas do fork: token do bot e estado
+alertas-telegram.*
+alertas-estado.json*
+saude-estado.json*
